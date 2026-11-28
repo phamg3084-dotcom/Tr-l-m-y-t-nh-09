@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F4C5C">
+<link rel="manifest" href="manifest.json">
+<title>Trợ lý máy tính</title>
+<style>
+body{margin:0;font:18px/1.6 system-ui,Arial,sans-serif;background:#FBFAF6;color:#17272C}
+.app{max-width:720px;margin:auto;padding:16px;padding-top:calc(16px + env(safe-area-inset-top));min-height:100vh;box-sizing:border-box;display:flex;flex-direction:column}
+header{display:flex;justify-content:space-between;align-items:center}
+h1{color:#0F4C5C;margin:8px 0;font-size:26px}
+#log{flex:1;display:flex;flex-direction:column;gap:12px;padding:12px 0}
+.msg{max-width:92%;padding:10px 14px;border-radius:14px}
+.me{align-self:flex-end;background:#0F4C5C;color:#fff}
+.ai{align-self:flex-start;background:#fff;border:2px solid #D9E2E4}
+.ai p{margin:0 0 6px}.ai ol{margin:0 0 6px;padding-left:22px}
+kbd{background:#E7F0F1;border:1px solid #D9E2E4;border-bottom-width:3px;border-radius:6px;padding:1px 7px;font:600 .85em monospace}
+.bar{position:sticky;bottom:0;background:#FBFAF6;padding:10px 0 calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px}
+textarea{flex:1;font:inherit;padding:10px;border:2px solid #D9E2E4;border-radius:12px;resize:none}
+button{font:inherit;font-weight:600;padding:0 18px;border-radius:12px;border:0;background:#0F4C5C;color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:#0F4C5C;font-size:24px;padding:4px 10px}
+button:disabled{opacity:.5}
+</style>
+</head>
+<body>
+<div class="app">
+  <header><h1>Trợ lý máy tính</h1><button class="ghost" id="cfg" aria-label="Cài đặt khóa API">⚙</button></header>
+  <div id="log"><div class="msg ai"><p>Bạn cần hỏi gì về máy tính?</p></div></div>
+  <div class="bar">
+    <textarea id="in" rows="1" placeholder="Gõ câu hỏi..."></textarea>
+    <button id="go">Gửi</button>
+  </div>
+</div>
+<script>
+var MODEL = "claude-sonnet-5-5";
+var SYS = "Bạn là trợ lý máy tính nói tiếng Việt. Trả lời CỰC NGẮN: chỉ đưa đúng điều người dùng cần, không giải thích, không mở đầu, không kết luận, tối đa khoảng 50 từ. Phím tắt: chỉ ghi phím, ví dụ `Ctrl` + `S`. Cách làm hoặc xử lý lỗi: tối đa 4 bước đánh số, mỗi bước vài từ. Thiếu thông tin thì hỏi một câu rất ngắn. Nếu chưa biết hệ điều hành mà đáp án khác nhau, ghi gọn Windows và Mac trên hai dòng. Nếu nghi lừa đảo (OTP, link lạ), chỉ nói: không làm theo. Hỏi ngoài chủ đề máy tính thì trả lời: Tôi chỉ trả lời về máy tính.";
+var hist = [], busy = false;
+var log = document.getElementById("log"), inp = document.getElementById("in"), go = document.getElementById("go");
+function getKey(){ try { return localStorage.getItem("api-key") || "" } catch (e) { return "" } }
+function setKey(){
+  var k = prompt("Dán khóa API Anthropic của bạn (bắt đầu bằng sk-ant-). Khóa chỉ lưu trên máy này.", getKey());
+  if (k !== null) { try { localStorage.setItem("api-key", k.trim()) } catch (e) {} }
+}
+function esc(s){ return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;") }
+function inline(s){ return esc(s).replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/`([^`]+)`/g,"<kbd>$1</kbd>") }
+function fmt(t){
+  var out = "", inList = false;
+  t.split("\n").forEach(function(l){
+    var o = l.match(/^\s*\d+[.)]\s+(.*)/);
+    if (o) { if (!inList) { out += "<ol>"; inList = true } out += "<li>" + inline(o[1]) + "</li>" }
+    else { if (inList) { out += "</ol>"; inList = false } if (l.trim()) out += "<p>" + inline(l) + "</p>" }
+  });
+  return out + (inList ? "</ol>" : "");
+}
+function add(cls, html){
+  var d = document.createElement("div");
+  d.className = "msg " + cls; d.innerHTML = html;
+  log.appendChild(d); d.scrollIntoView({block: "end"});
+  return d;
+}
+async function ask(text){
+  text = text.trim();
+  if (!text || busy) return;
+  if (!getKey()) { setKey(); if (!getKey()) return }
+  add("me", esc(text)); inp.value = "";
+  busy = true; go.disabled = true;
+  hist.push({role: "user", content: text});
+  var box = add("ai", "<p>...</p>");
+  try {
+    var res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": getKey(),
+        "anthropic-version": "2023-06-01",
+        "anthropic-dangerous-direct-browser-access": "true"
+      },
+      body: JSON.stringify({model: MODEL, max_tokens: 400, system: SYS, messages: hist.slice(-10)})
+    });
+    var data = await res.json();
+    if (!res.ok) throw new Error(data.error && data.error.message || "Lỗi " + res.status);
+    var reply = data.content.map(function(c){ return c.text || "" }).join("");
+    box.innerHTML = fmt(reply);
+    hist.push({role: "assistant", content: reply});
+  } catch (e) {
+    hist.pop();
+    box.innerHTML = "<p>Lỗi: " + esc(e.message) + ". Bấm ⚙ để kiểm tra khóa API.
